@@ -40,8 +40,12 @@ localedir = '@LOCALE_DIR@'
 pkgdatadir = '@PKGDATA_DIR@'
 
 # L10n
-locale.textdomain('apostrophe')
-locale.bindtextdomain('apostrophe', localedir)
+try:
+    locale.textdomain('apostrophe')
+    locale.bindtextdomain('apostrophe', localedir)
+except AttributeError:
+    # locale.textdomain/bindtextdomain not available on macOS
+    pass
 gettext.textdomain('apostrophe')
 gettext.bindtextdomain('apostrophe', localedir)
 

@@ -23,8 +23,13 @@ from urllib.parse import unquote
 import gi
 
 gi.require_version("Gtk", "4.0")
-gi.require_version('WebKit', '6.0')
-from gi.repository import Gdk, GObject, GLib, Gtk, WebKit, Adw
+try:
+    gi.require_version('WebKit', '6.0')
+    from gi.repository import Gdk, GObject, GLib, Gtk, WebKit, Adw
+    HAS_WEBKIT = True
+except (ValueError, ImportError):
+    from gi.repository import Gdk, GObject, GLib, Gtk, Adw
+    HAS_WEBKIT = False
 
 from apostrophe import latex_to_PNG, markup_regex
 from apostrophe.settings import Settings
@@ -348,6 +353,9 @@ class InlinePreview(GObject.Object):
             GLib.idle_add(self.get_view_for_link_finish, match)
 
     def get_view_for_link_finish(self, match):
+        if not HAS_WEBKIT:
+            self.popover.set_not_found()
+            return False
         url = match.group("url")
         web_view = WebKit.WebView(zoom_level=0.3125)  # ~1280x960
         web_view.set_size_request(self.WIDTH, self.HEIGHT)

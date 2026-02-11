@@ -13,6 +13,7 @@
 # with this program.  If not, see <http://www.gnu.org/licenses/>.
 # END LICENSE
 
+import logging
 import math
 import webbrowser
 from pathlib import Path
@@ -21,11 +22,17 @@ import gi
 
 from .helpers import get_media_path
 
-gi.require_version('WebKit', '6.0')
-from gi.repository import GObject, WebKit
+try:
+    gi.require_version('WebKit', '6.0')
+    from gi.repository import GObject, WebKit
+    HAS_WEBKIT = True
+except (ValueError, ImportError):
+    from gi.repository import GObject
+    HAS_WEBKIT = False
+    logging.getLogger('apostrophe').info("WebKit not available; preview disabled")
 
 
-class PreviewWebView(WebKit.WebView):
+class PreviewWebView(GObject.Object if not HAS_WEBKIT else WebKit.WebView):
     """A WebView that provides read/write access to scroll.
 
     It does so using JavaScript, by continuously monitoring it while loaded.
@@ -50,6 +57,8 @@ class PreviewWebView(WebKit.WebView):
 
     @scroll_scale.setter
     def scroll_scale(self, value):
+        if not HAS_WEBKIT:
+            return
         if not math.isclose(value, self.scroll_scale_, rel_tol=1e-5):
             self.scroll_scale_ = value
             self.evaluate_javascript(f"observer.setScrollScale({value})", -1, None, None, None, None)
@@ -61,6 +70,8 @@ class PreviewWebView(WebKit.WebView):
 
     @top_margin.setter
     def top_margin(self, value):
+        if not HAS_WEBKIT:
+            return
         if value != self.top_margin_:
             self.top_margin_ = value
         # sync the default 34px height with textview's
@@ -78,6 +89,9 @@ class PreviewWebView(WebKit.WebView):
 
     def __init__(self):
         super().__init__()
+
+        if not HAS_WEBKIT:
+            return
 
         self.connect("decide-policy", self.on_decide_policy)
 

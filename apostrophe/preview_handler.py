@@ -24,9 +24,14 @@ from apostrophe.preview_layout_switcher import PreviewLayout
 from apostrophe.preview_security import PreviewSecurity
 from apostrophe.settings import Settings
 
-gi.require_version('WebKit', '6.0')
 gi.require_version('Gtk', '4.0')
-from gi.repository import Gtk, WebKit, GObject
+try:
+    gi.require_version('WebKit', '6.0')
+    from gi.repository import Gtk, WebKit, GObject
+    HAS_WEBKIT = True
+except (ValueError, ImportError):
+    from gi.repository import Gtk, GObject
+    HAS_WEBKIT = False
 
 from apostrophe import config
 from apostrophe.preview_converter import PreviewConverter
@@ -70,6 +75,8 @@ class PreviewHandler:
         self.window().connect("notify::title", self.on_window_title_changed)
 
     def show(self):
+        if not HAS_WEBKIT:
+            return
         self.__show()
         self.panels().revealed = True
 

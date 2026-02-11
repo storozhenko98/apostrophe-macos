@@ -14,7 +14,8 @@
 # END LICENSE
 
 import regex as re
-from multiprocessing import Pipe, Process
+import multiprocessing
+from multiprocessing import Pipe
 
 import gi
 from gi.repository import GLib, Gtk, Pango
@@ -139,7 +140,9 @@ class MarkupHandler:
         self.parsing = False
         self.apply_pending = False
         self.parent_conn, child_conn = Pipe()
-        Process(target=self.parse, args=(child_conn,), daemon=True).start()
+        # Use 'fork' context on macOS where default is 'spawn' (which requires pickling)
+        ctx = multiprocessing.get_context('fork')
+        ctx.Process(target=self.parse, args=(child_conn,), daemon=True).start()
         GLib.io_add_watch(
             self.parent_conn.fileno(),
             GLib.PRIORITY_DEFAULT,
