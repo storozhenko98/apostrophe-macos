@@ -14,6 +14,7 @@
 # END LICENSE
 import logging
 import os
+import sys
 import webbrowser
 from enum import IntEnum, auto
 from gettext import gettext as _
@@ -30,8 +31,18 @@ try:
     from gi.repository import Gtk, WebKit, GObject
     HAS_WEBKIT = True
 except (ValueError, ImportError):
-    from gi.repository import Gtk, GObject
+    from gi.repository import GLib, Gtk, GObject
     HAS_WEBKIT = False
+
+# On macOS without WebKit2GTK, try native WKWebView
+HAS_MACOS_WEBKIT = False
+if not HAS_WEBKIT and sys.platform == 'darwin':
+    try:
+        from apostrophe.preview_web_view_macos import MacOSPreviewWindow
+        HAS_MACOS_WEBKIT = True
+    except Exception as e:
+        logging.getLogger('apostrophe').warning(
+            "Failed to import macOS native preview: %s", e)
 
 from apostrophe import config
 from apostrophe.preview_converter import PreviewConverter
@@ -59,6 +70,9 @@ class PreviewHandler:
         self.web_view = None
         self.web_view_pending_html = None
 
+        # Native macOS preview window (used when WebKit2GTK is unavailable)
+        self._macos_preview = None
+
         self.preview_converter = PreviewConverter()
 
         self.text_changed_handler_id = None
@@ -75,10 +89,98 @@ class PreviewHandler:
         self.window().connect("notify::title", self.on_window_title_changed)
 
     def show(self):
+        if HAS_MACOS_WEBKIT:
+            self._show_macos()
+            return
         if not HAS_WEBKIT:
             return
         self.__show()
         self.panels().revealed = True
+
+    # ---- macOS native preview path ----
+
+    def _show_macos(self):
+        """Show preview using native macOS WKWebView."""
+        if self.window().current.security_level not in [
+                PreviewSecurity.RESTRICTED, PreviewSecurity.UNRESTRICTED]:
+            return
+
+        if not self._macos_preview:
+            self._macos_preview = MacOSPreviewWindow()
+            self._macos_preview.connect("rendered", self._on_macos_rendered)
+            self._macos_preview.connect("closed", self._on_macos_closed)
+
+        self._macos_preview.set_title(
+            self.window().get_title() + " — " + _("Preview"))
+        self._macos_preview.show()
+
+        # Start HTML conversion
+        buf = self.text_view().get_buffer()
+        secure_preview = self.window().current.security_level == PreviewSecurity.RESTRICTED
+
+        self.preview_converter.convert(
+            buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False),
+            secure_preview,
+            self.window().current.base_path,
+            self._on_macos_html_ready)
+
+    def _on_macos_html_ready(self, html, *args):
+        """Called when pandoc HTML conversion is done."""
+        if self._macos_preview:
+            self._macos_preview.load_html(html, "file://localhost/")
+
+    def _on_macos_rendered(self, preview):
+        """Called when the native preview has finished rendering."""
+        self.loading = False
+
+        # Set up scroll sync
+        if self.settings.get_boolean("sync-scroll") and not self.scroll_handler_id:
+            self.scroll_handler_id = self.text_view().bind_property(
+                "scroll-scale",
+                self._macos_preview, "scroll-scale",
+                GObject.BindingFlags.DEFAULT
+                | GObject.BindingFlags.SYNC_CREATE
+                | GObject.BindingFlags.BIDIRECTIONAL,
+            )
+
+        # Set up text change monitoring for live updates
+        if not self.text_changed_handler_id:
+            self.text_changed_handler_id = \
+                self.text_view().get_buffer().connect(
+                    "changed-debounced", self._on_macos_text_changed)
+
+        if not self.preview_visible:
+            self.preview_visible = True
+
+    def _on_macos_text_changed(self, *args):
+        """Re-render preview on text changes."""
+        if self._macos_preview and self._macos_preview.is_visible():
+            self._show_macos()
+
+    def _on_macos_closed(self, preview):
+        """Called when the native preview window is closed."""
+        self.preview_visible = False
+
+        if self.text_changed_handler_id:
+            self.text_view().get_buffer().disconnect(self.text_changed_handler_id)
+            self.text_changed_handler_id = None
+
+        if self.scroll_handler_id:
+            self.scroll_handler_id.unbind()
+            self.scroll_handler_id = None
+
+        # Set the preview property on the window after cleanup to avoid
+        # re-entrant calls. Use idle_add to defer out of the NSWindow
+        # close notification context to avoid PyObjC/GObject conflicts.
+        def _sync_preview_state():
+            try:
+                self.window().preview = False
+            except Exception:
+                pass
+            return False
+        GLib.idle_add(_sync_preview_state)
+
+    # ---- Original WebKit2GTK path ----
 
     def __show(self, html=None, step=Step.CONVERT_HTML, *args):
 
@@ -152,7 +254,10 @@ class PreviewHandler:
 
     def refresh_preview(self, *args, **kwargs):
         if self.preview_visible:
-            self.__show()
+            if HAS_MACOS_WEBKIT and self._macos_preview:
+                self._show_macos()
+            else:
+                self.__show()
 
     def load_webview(self):
         if not self.window().preview_stack.get_child_by_name("webview"):
@@ -160,6 +265,12 @@ class PreviewHandler:
         self.window().preview_stack.set_visible_child(self.web_view)
 
     def hide(self, *args, **kwargs):
+        if HAS_MACOS_WEBKIT:
+            if self._macos_preview:
+                self._macos_preview.hide()
+            self.preview_visible = False
+            return
+
         if self.preview_visible:
             self.preview_visible = False
             self.panels().revealed = False
@@ -216,9 +327,16 @@ class PreviewHandler:
         self._update_preview_top_margin()
 
     def on_window_title_changed(self, *args, **kwargs):
-        self.panels().panel_window_title = self.window().get_title() + " - " + _("Preview")
+        title = self.window().get_title() + " - " + _("Preview")
+        self.panels().panel_window_title = title
+        if HAS_MACOS_WEBKIT and self._macos_preview:
+            self._macos_preview.set_title(title)
 
     def on_main_window_closed(self, *args):
+        if HAS_MACOS_WEBKIT and self._macos_preview:
+            self._macos_preview.close()
+            self._macos_preview = None
+
         if self.panels().panel_window:
             self.panels().panel_window.destroy()
             self.panels().panel_window = None
@@ -247,4 +365,5 @@ class PreviewHandler:
             return 0
 
     def _update_preview_top_margin(self, *args, **kwargs):
-        self.web_view.top_margin = self._get_preview_top_margin()
+        if self.web_view:
+            self.web_view.top_margin = self._get_preview_top_margin()

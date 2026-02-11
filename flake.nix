@@ -60,6 +60,10 @@
             chardet
             regex
             pyenchant
+            pyobjc-core
+            pyobjc-framework-Cocoa
+            pyobjc-framework-WebKit
+            pyobjc-framework-Quartz
           ]))
           pandoc
         ];
