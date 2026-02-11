@@ -86,7 +86,26 @@ sudo launchctl stop org.nixos.nix-daemon
 sudo launchctl start org.nixos.nix-daemon
 ```
 
-## Building and Running
+## Install as macOS App
+
+Build the `.app` bundle and copy it to `/Applications`:
+
+```bash
+nix build github:storozhenko98/apostrophe-macos#app
+cp -r result/Applications/Apostrophe.app /Applications/
+```
+
+Then launch Apostrophe from Finder, Spotlight, or the Dock like any other app.
+
+Or run directly without installing:
+
+```bash
+nix run github:storozhenko98/apostrophe-macos
+```
+
+**Note:** Nix must remain installed — the app's dependencies (GTK4, libadwaita, Python, pandoc, etc.) are served from the Nix store at runtime.
+
+## Building from Source
 
 ### Clone
 
@@ -95,7 +114,16 @@ git clone https://github.com/storozhenko98/apostrophe-macos.git
 cd apostrophe-macos
 ```
 
-### Enter the dev shell
+### Quick build & run (via Nix)
+
+```bash
+nix build   # produces result/bin/apostrophe
+nix run     # or just launch directly
+```
+
+### Development workflow
+
+Enter the dev shell:
 
 ```bash
 nix develop
@@ -103,14 +131,14 @@ nix develop
 
 This downloads and sets up all dependencies (GTK4, libadwaita, GtkSourceView5, libspelling, pandoc, Python + PyObjC, etc.) in an isolated environment. First run takes a few minutes; subsequent runs are instant.
 
-### Build
+Build:
 
 ```bash
 meson setup builddir --prefix=$PWD/install -Dprofile=development
 ninja -C builddir
 ```
 
-### Run
+Run:
 
 ```bash
 python3 builddir/local-apostrophe
@@ -118,7 +146,7 @@ python3 builddir/local-apostrophe
 
 The editor opens. Press **Ctrl+P** to toggle the live preview window.
 
-### Leaving the dev environment
+Leave the dev environment:
 
 ```bash
 exit
